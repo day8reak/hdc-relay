@@ -641,6 +641,8 @@ class RelayHandler(http.server.BaseHTTPRequestHandler):
                     {
                         "ok": True,
                         "device_desc": st.get_device_desc(),
+                        "stage_root": str(st.stage_root),
+                        "disk": st.disk_usage(),
                         "targets": targets,
                         "raw": raw,
                     },

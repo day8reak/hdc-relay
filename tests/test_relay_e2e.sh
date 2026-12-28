@@ -117,12 +117,16 @@ assert req("POST", "/hdc", {"Authorization": f"Bearer {tok}", "Content-Type": "a
 print("PASS: security controls")
 PY
 
-echo "=== 2. Multi-host port enforcement & live device description display ==="
+echo "=== 2. Multi-host port enforcement & live device description + stage free space ==="
 hosts_out="$(HDC_RELAY_DIR="$RELAY_DIR" "$RELAY_DIR/board-relay" hosts)"
 echo "$hosts_out"
 echo "$hosts_out" | grep -q "Owner: Tester | Device: MockBoard"
+echo "$hosts_out" | grep -q "STAGE_FREE"
+echo "$hosts_out" | grep -q "中转目录: $STAGE_DIR"
 HDC_RELAY_DIR="$RELAY_DIR" "$RELAY_DIR/board-relay" -p "$PORT" status | grep -q "Owner: Tester | Device: MockBoard"
-HDC_RELAY_DIR="$RELAY_DIR" "$RELAY_DIR/board-relay" -p "$PORT" targets | grep -q "Owner: Tester | Device: MockBoard"
+targets_out="$(HDC_RELAY_DIR="$RELAY_DIR" "$RELAY_DIR/board-relay" -p "$PORT" targets)"
+echo "$targets_out" | grep -q "Owner: Tester | Device: MockBoard"
+echo "$targets_out" | grep -q "中转目录: $STAGE_DIR"
 # Live update via <state-dir>/device.desc without restarting daemon
 echo "Owner: Tester | Device: MockBoard-v2 | RAM: 64G | OS: OpenHarmony-mock2" > "$STATE_DIR/device.desc"
 HDC_RELAY_DIR="$RELAY_DIR" "$RELAY_DIR/board-relay" -p "$PORT" targets | grep -q "MockBoard-v2"

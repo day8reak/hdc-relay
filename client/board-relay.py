@@ -78,23 +78,88 @@ def load_registered_hosts(relay_dir: str = DEFAULT_RELAY_DIR) -> List[Dict[str, 
     return entries
 
 
+def probe_relay_health(host: str, port: int, relay_dir: str = DEFAULT_RELAY_DIR, timeout: float = 2.0) -> Optional[Dict[str, Any]]:
+    token_path = Path(relay_dir) / "tokens" / f"{port}.token"
+    if not token_path.is_file():
+        return None
+    try:
+        tok = token_path.read_text(encoding="utf-8").strip()
+        if not tok:
+            return None
+    except OSError:
+        return None
+    conn = http.client.HTTPConnection(host, port, timeout=timeout)
+    try:
+        conn.request("GET", "/health", headers={"Authorization": f"Bearer {tok}"})
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", errors="replace")
+        if resp.status != 200:
+            return None
+        data = json.loads(raw)
+        return data if isinstance(data, dict) and data.get("ok") else None
+    except Exception:
+        return None
+    finally:
+        conn.close()
+
+
 def print_hosts_table(host: str = DEFAULT_HOST, relay_dir: str = DEFAULT_RELAY_DIR, stream=None) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
     out = stream or sys.stdout
     entries = load_registered_hosts(relay_dir)
     if not entries:
         print(f"No hosts registered in {relay_dir}/hosts.d/", file=out)
         return
-    print(f"{'HOST':<14} {'OWNER':<12} {'HDC_PORT(<=50M)':<18} {'RELAY_PORT(>50M)':<19}", file=out)
-    print("-" * 68, file=out)
-    for e in entries:
+
+    def _probe_entry(e: Dict[str, Any]) -> Dict[str, Any]:
         hp = e["hdc_port"]
         rp = e["relay_port"]
-        hp_st = "ONLINE" if (hp.isdigit() and tcp_port_open(host, int(hp))) else ("OFFLINE" if hp.isdigit() else "-")
-        rp_st = "ONLINE" if (rp.isdigit() and tcp_port_open(host, int(rp))) else ("OFFLINE" if rp.isdigit() else "-")
-        hp_col = f"{hp} ({hp_st})" if hp != "-" else "-"
-        rp_col = f"{rp} ({rp_st})" if rp != "-" else "-"
-        print(f"{e['name']:<14} {e['owner']:<12} {hp_col:<18} {rp_col:<19}", file=out)
-        desc = (e.get("notes") or "").strip()
+        hp_open = hp.isdigit() and tcp_port_open(host, int(hp))
+        rp_open = rp.isdigit() and tcp_port_open(host, int(rp))
+        health = probe_relay_health(host, int(rp), relay_dir) if rp_open else None
+        return {"entry": e, "hp_open": hp_open, "rp_open": rp_open, "health": health}
+
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(entries)))) as ex:
+        probed = list(ex.map(_probe_entry, entries))
+
+    print(
+        f"{'HOST':<14} {'OWNER':<12} {'HDC_PORT(<=50M)':<18} {'RELAY_PORT(>50M)':<19} {'STAGE_FREE'}",
+        file=out,
+    )
+    print("-" * 88, file=out)
+    for item in probed:
+        e = item["entry"]
+        hp = e["hdc_port"]
+        rp = e["relay_port"]
+        health = item["health"]
+        hp_col = f"{hp} ({'ONLINE' if item['hp_open'] else 'OFFLINE'})" if hp.isdigit() else "-"
+        rp_col = f"{rp} ({'ONLINE' if item['rp_open'] else 'OFFLINE'})" if rp.isdigit() else "-"
+        stage_col = "-"
+        if health and isinstance(health.get("disk"), dict):
+            du = health["disk"]
+            stage_col = f"{fmt_bytes(int(du.get('free_bytes', 0)))} / {fmt_bytes(int(du.get('total_bytes', 0)))}"
+        elif item["rp_open"]:
+            stage_col = "(unreachable/no-token)"
+        print(f"{e['name']:<14} {e['owner']:<12} {hp_col:<18} {rp_col:<19} {stage_col}", file=out)
+
+        if health:
+            stage_root = health.get("stage_root", "")
+            targets = health.get("targets") or []
+            connected = [t.get("serial", "") for t in targets if str(t.get("state", "")).lower() == "connected"]
+            lock = health.get("board_lock")
+            lock_txt = f"busy({lock.get('owner', '?')})" if isinstance(lock, dict) else "idle"
+            board_txt = f"{len(connected)} Connected ({', '.join(connected)})" if connected else "0 Connected"
+            du = health.get("disk") or {}
+            free_txt = fmt_bytes(int(du.get("free_bytes", 0))) if du else "?"
+            total_txt = fmt_bytes(int(du.get("total_bytes", 0))) if du else "?"
+            print(
+                f"  中转目录: {stage_root} (剩余 {free_txt} / 共 {total_txt}) | 在线板子: {board_txt} | 锁: {lock_txt}",
+                file=out,
+            )
+
+        live_desc = (health.get("device_desc") or "").strip() if health else ""
+        desc = live_desc or (e.get("notes") or "").strip()
         print(f"  设备描述: {desc if desc else '(未填写)'}", file=out)
 
 
@@ -327,6 +392,13 @@ def cmd_targets(args: argparse.Namespace, token: str) -> int:
         return 1
     if data.get("device_desc"):
         print(f"设备描述: {data['device_desc']}")
+    if isinstance(data.get("disk"), dict):
+        du = data["disk"]
+        stage_root = data.get("stage_root", "")
+        print(
+            f"中转目录: {stage_root} (剩余 {fmt_bytes(int(du.get('free_bytes', 0)))} / "
+            f"共 {fmt_bytes(int(du.get('total_bytes', 0)))})"
+        )
     print(data.get("raw") or "[Empty]")
     return 0
 
