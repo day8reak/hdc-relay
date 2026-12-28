@@ -117,16 +117,19 @@ assert req("POST", "/hdc", {"Authorization": f"Bearer {tok}", "Content-Type": "a
 print("PASS: security controls")
 PY
 
-echo "=== 2. Multi-host port enforcement & live device description + stage free space ==="
+echo "=== 2. Multi-host port enforcement & live device description + host/board storage ==="
 hosts_out="$(HDC_RELAY_DIR="$RELAY_DIR" "$RELAY_DIR/board-relay" hosts)"
 echo "$hosts_out"
 echo "$hosts_out" | grep -q "Owner: Tester | Device: MockBoard"
 echo "$hosts_out" | grep -q "STAGE_FREE"
-echo "$hosts_out" | grep -q "中转目录: $STAGE_DIR"
-HDC_RELAY_DIR="$RELAY_DIR" "$RELAY_DIR/board-relay" -p "$PORT" status | grep -q "Owner: Tester | Device: MockBoard"
+echo "$hosts_out" | grep -q "BOARD_FREE"
+echo "$hosts_out" | grep -q "本机中转: $STAGE_DIR"
+echo "$hosts_out" | grep -q "/data/local/tmp 剩余"
+HDC_RELAY_DIR="$RELAY_DIR" "$RELAY_DIR/board-relay" -p "$PORT" status | grep -q "/data/local/tmp 剩余"
 targets_out="$(HDC_RELAY_DIR="$RELAY_DIR" "$RELAY_DIR/board-relay" -p "$PORT" targets)"
 echo "$targets_out" | grep -q "Owner: Tester | Device: MockBoard"
-echo "$targets_out" | grep -q "中转目录: $STAGE_DIR"
+echo "$targets_out" | grep -q "本机中转: $STAGE_DIR"
+echo "$targets_out" | grep -q "设备存储: MOCKBOARD001 -> /data/local/tmp 剩余"
 # Live update via <state-dir>/device.desc without restarting daemon
 echo "Owner: Tester | Device: MockBoard-v2 | RAM: 64G | OS: OpenHarmony-mock2" > "$STATE_DIR/device.desc"
 HDC_RELAY_DIR="$RELAY_DIR" "$RELAY_DIR/board-relay" -p "$PORT" targets | grep -q "MockBoard-v2"

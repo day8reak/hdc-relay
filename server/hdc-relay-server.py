@@ -514,6 +514,42 @@ class RelayState:
         if rc != 0:
             raise RuntimeError(f"Board mkdir -p {board_dir} failed (rc={rc}): {(p.stdout + p.stderr).strip()}")
 
+    def board_storage(self, serial: str, path: str = "/data/local/tmp") -> Optional[Dict[str, Any]]:
+        q = shlex.quote(path)
+        cmd = (
+            f"stat -f -c '%S %b %a' {q} 2>/dev/null || "
+            f"df -k {q} 2>/dev/null | awk 'NR==2 {{print 1024, $2, $4}}'"
+        )
+        try:
+            p = self.run_hdc(["shell", cmd], serial=serial, timeout=3)
+        except Exception:
+            return None
+        for line in reversed((p.stdout or "").splitlines()):
+            parts = line.strip().split()
+            if len(parts) == 3 and all(x.isdigit() for x in parts):
+                bsize, total_b, avail_b = int(parts[0]), int(parts[1]), int(parts[2])
+                if bsize > 0 and total_b > 0:
+                    return {
+                        "path": path,
+                        "total_bytes": bsize * total_b,
+                        "free_bytes": bsize * avail_b,
+                    }
+        return None
+
+    def collect_board_storage(self, targets: List[Dict[str, Any]], path: str = "/data/local/tmp") -> Dict[str, Dict[str, Any]]:
+        storage_map: Dict[str, Dict[str, Any]] = {}
+        for t in targets:
+            if str(t.get("state", "")).lower() != "connected":
+                continue
+            serial = t.get("serial", "")
+            if not serial:
+                continue
+            info = self.board_storage(serial, path=path)
+            if info:
+                t["storage"] = info
+                storage_map[serial] = info
+        return storage_map
+
     def board_file_size(self, serial: str, board_file: str) -> int:
         q = shlex.quote(board_file)
         # Try stat -c %s first, fall back to ls -ln column 5 (no payload reading / no hashing).
@@ -616,6 +652,7 @@ class RelayHandler(http.server.BaseHTTPRequestHandler):
         try:
             if path == "/health":
                 targets, raw = st.parse_targets()
+                board_storage = st.collect_board_storage(targets)
                 self._send_json(
                     200,
                     {
@@ -625,6 +662,7 @@ class RelayHandler(http.server.BaseHTTPRequestHandler):
                         "retain_on_fail_seconds": st.retain_seconds,
                         "min_free_bytes": st.min_free_bytes,
                         "disk": st.disk_usage(),
+                        "board_storage": board_storage,
                         "board_lock": st.board_lock.holder(),
                         "targets": targets,
                         "targets_raw": raw,
@@ -636,6 +674,7 @@ class RelayHandler(http.server.BaseHTTPRequestHandler):
 
             if path == "/targets":
                 targets, raw = st.parse_targets()
+                board_storage = st.collect_board_storage(targets)
                 self._send_json(
                     200,
                     {
@@ -643,6 +682,7 @@ class RelayHandler(http.server.BaseHTTPRequestHandler):
                         "device_desc": st.get_device_desc(),
                         "stage_root": str(st.stage_root),
                         "disk": st.disk_usage(),
+                        "board_storage": board_storage,
                         "targets": targets,
                         "raw": raw,
                     },

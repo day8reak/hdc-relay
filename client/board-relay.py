@@ -124,10 +124,10 @@ def print_hosts_table(host: str = DEFAULT_HOST, relay_dir: str = DEFAULT_RELAY_D
         probed = list(ex.map(_probe_entry, entries))
 
     print(
-        f"{'HOST':<14} {'OWNER':<12} {'HDC_PORT(<=50M)':<18} {'RELAY_PORT(>50M)':<19} {'STAGE_FREE'}",
+        f"{'HOST':<14} {'OWNER':<12} {'HDC_PORT(<=50M)':<18} {'RELAY_PORT(>50M)':<19} {'STAGE_FREE':<22} {'BOARD_FREE'}",
         file=out,
     )
-    print("-" * 88, file=out)
+    print("-" * 110, file=out)
     for item in probed:
         e = item["entry"]
         hp = e["hdc_port"]
@@ -136,27 +136,54 @@ def print_hosts_table(host: str = DEFAULT_HOST, relay_dir: str = DEFAULT_RELAY_D
         hp_col = f"{hp} ({'ONLINE' if item['hp_open'] else 'OFFLINE'})" if hp.isdigit() else "-"
         rp_col = f"{rp} ({'ONLINE' if item['rp_open'] else 'OFFLINE'})" if rp.isdigit() else "-"
         stage_col = "-"
+        board_col = "-"
         if health and isinstance(health.get("disk"), dict):
             du = health["disk"]
             stage_col = f"{fmt_bytes(int(du.get('free_bytes', 0)))} / {fmt_bytes(int(du.get('total_bytes', 0)))}"
         elif item["rp_open"]:
             stage_col = "(unreachable/no-token)"
-        print(f"{e['name']:<14} {e['owner']:<12} {hp_col:<18} {rp_col:<19} {stage_col}", file=out)
+
+        bs_map = (health.get("board_storage") or {}) if health else {}
+        if isinstance(bs_map, dict) and bs_map:
+            first_bs = next(iter(bs_map.values()))
+            if isinstance(first_bs, dict):
+                board_col = (
+                    f"{fmt_bytes(int(first_bs.get('free_bytes', 0)))} / "
+                    f"{fmt_bytes(int(first_bs.get('total_bytes', 0)))}"
+                )
+                if len(bs_map) > 1:
+                    board_col += f" (+{len(bs_map) - 1})"
+
+        print(f"{e['name']:<14} {e['owner']:<12} {hp_col:<18} {rp_col:<19} {stage_col:<22} {board_col}", file=out)
 
         if health:
             stage_root = health.get("stage_root", "")
             targets = health.get("targets") or []
-            connected = [t.get("serial", "") for t in targets if str(t.get("state", "")).lower() == "connected"]
+            connected_items = [t for t in targets if str(t.get("state", "")).lower() == "connected"]
             lock = health.get("board_lock")
             lock_txt = f"busy({lock.get('owner', '?')})" if isinstance(lock, dict) else "idle"
-            board_txt = f"{len(connected)} Connected ({', '.join(connected)})" if connected else "0 Connected"
             du = health.get("disk") or {}
             free_txt = fmt_bytes(int(du.get("free_bytes", 0))) if du else "?"
             total_txt = fmt_bytes(int(du.get("total_bytes", 0))) if du else "?"
             print(
-                f"  中转目录: {stage_root} (剩余 {free_txt} / 共 {total_txt}) | 在线板子: {board_txt} | 锁: {lock_txt}",
+                f"  本机中转: {stage_root} (剩余 {free_txt} / 共 {total_txt}) | 锁: {lock_txt}",
                 file=out,
             )
+            if connected_items:
+                parts = []
+                for t in connected_items:
+                    ser = t.get("serial", "")
+                    st_info = t.get("storage") or bs_map.get(ser)
+                    if isinstance(st_info, dict):
+                        bf = fmt_bytes(int(st_info.get("free_bytes", 0)))
+                        bt = fmt_bytes(int(st_info.get("total_bytes", 0)))
+                        bp = st_info.get("path", "/data/local/tmp")
+                        parts.append(f"{ser} ({bp} 剩余 {bf} / 共 {bt})")
+                    else:
+                        parts.append(ser)
+                print(f"  在线设备: {'; '.join(parts)}", file=out)
+            else:
+                print("  在线设备: 0 Connected", file=out)
 
         live_desc = (health.get("device_desc") or "").strip() if health else ""
         desc = live_desc or (e.get("notes") or "").strip()
@@ -356,15 +383,24 @@ def cmd_status(args: argparse.Namespace, token: str) -> int:
     if data.get("device_desc"):
         print(f"设备描述: {data['device_desc']}")
     print(
-        f"Stage: {data['stage_root']} | free={fmt_bytes(disk['free_bytes'])} / "
-        f"total={fmt_bytes(disk['total_bytes'])} | fail_retain={retain_s}s"
+        f"本机中转: {data['stage_root']} | 剩余 {fmt_bytes(disk['free_bytes'])} / "
+        f"共 {fmt_bytes(disk['total_bytes'])} | 失败保留 {retain_s}s"
     )
     lock = data.get("board_lock")
     print(f"Board lock: {lock if lock else 'idle'}")
+    bs_map = data.get("board_storage") or {}
     print("USB HDC targets:")
     raw = data.get("targets_raw") or "[Empty]"
     for line in raw.splitlines():
-        print(f"  {line}")
+        ser = line.strip().split()[0] if line.strip() else ""
+        st_info = bs_map.get(ser) if isinstance(bs_map, dict) else None
+        if isinstance(st_info, dict):
+            bf = fmt_bytes(int(st_info.get("free_bytes", 0)))
+            bt = fmt_bytes(int(st_info.get("total_bytes", 0)))
+            bp = st_info.get("path", "/data/local/tmp")
+            print(f"  {line}   [{bp} 剩余 {bf} / 共 {bt}]")
+        else:
+            print(f"  {line}")
     jobs = data.get("jobs") or []
     print(f"Staged jobs ({len(jobs)}):")
     if not jobs:
@@ -396,9 +432,17 @@ def cmd_targets(args: argparse.Namespace, token: str) -> int:
         du = data["disk"]
         stage_root = data.get("stage_root", "")
         print(
-            f"中转目录: {stage_root} (剩余 {fmt_bytes(int(du.get('free_bytes', 0)))} / "
+            f"本机中转: {stage_root} (剩余 {fmt_bytes(int(du.get('free_bytes', 0)))} / "
             f"共 {fmt_bytes(int(du.get('total_bytes', 0)))})"
         )
+    bs_map = data.get("board_storage") or {}
+    if isinstance(bs_map, dict):
+        for ser, st_info in bs_map.items():
+            if isinstance(st_info, dict):
+                bf = fmt_bytes(int(st_info.get("free_bytes", 0)))
+                bt = fmt_bytes(int(st_info.get("total_bytes", 0)))
+                bp = st_info.get("path", "/data/local/tmp")
+                print(f"设备存储: {ser} -> {bp} 剩余 {bf} / 共 {bt}")
     print(data.get("raw") or "[Empty]")
     return 0
 
