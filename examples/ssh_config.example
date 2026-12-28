@@ -19,4 +19,4 @@ Host build-server
     # RemoteForward 127.0.0.1:18732 127.0.0.1:18732
     # ControlMaster auto
     # ControlPath ~/.ssh/cm-%C
-    # ControlPersist 4h
+    # ControlPersist yes

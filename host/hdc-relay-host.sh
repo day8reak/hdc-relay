@@ -182,7 +182,7 @@ ensure_tunnel() {
       -o ServerAliveCountMax=3 \
       -o ControlMaster=yes \
       -o ControlPath="$RELAY_CONTROL_PATH" \
-      -o ControlPersist=4h \
+      -o ControlPersist=yes \
       -R "127.0.0.1:${RELAY_HDC_PORT}:127.0.0.1:${RELAY_LOCAL_HDC_PORT}" \
       -R "127.0.0.1:${RELAY_PORT}:127.0.0.1:${RELAY_PORT}" \
       "$RELAY_SSH_HOST"
