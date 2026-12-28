@@ -125,7 +125,7 @@ cd hdc-relay
 RELAY_SSH_HOST="build-server"          # 你 ~/.ssh/config 中的服务器别名
 RELAY_HOST_ALIAS="my-workstation"      # 显示在 `board-relay hosts` 中的宿主机名
 RELAY_HOST_OWNER="alice"               # 机主名（便于同事联系）
-RELAY_HOST_NOTES="WSL2 (E:\\hdc-stage)" # 简要备注
+RELAY_DEVICE_DESC="共享者：Alice | 设备：DevBoard-X | 内存：32G | 系统：OpenHarmony-x.y.z"  # 设备描述（由共享者维护）
 RELAY_LOCAL_HDC_PORT="8710"            # 本机 hdc 监听端口
 RELAY_HDC_PORT="18730"                 # 你选定的服务器直连 HDC 端口（勿用 8710）
 RELAY_PORT="18732"                     # 你选定的服务器大文件中转端口
@@ -140,6 +140,7 @@ RELAY_RETAIN_SECONDS="600"             # 失败/中断保留时长（600s = 10 �
 ```bash
 ./host/hdc-relay-host.sh start     # 启动本地守护进程 + SSH 反向隧道 + 自动登记到服务器
 ./host/hdc-relay-host.sh status    # 查看隧道、端口表、中转目录与在线板子
+./host/hdc-relay-host.sh set-desc "共享者：Alice | 设备：DevBoard-X | 内存：32G | 系统：OpenHarmony-x.y.z"  # 随时更新并同步设备描述（无需重启守护进程）
 ./host/hdc-relay-host.sh stop      # 停止共享（立即关闭服务器端口与本地守护进程）
 ```
 

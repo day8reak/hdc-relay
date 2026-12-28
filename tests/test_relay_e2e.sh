@@ -84,6 +84,7 @@ HDC_RELAY_HDC_BIN="$MOCK_HDC" python3 "$SERVER_PY" \
   --daemon --host 127.0.0.1 --port "$PORT" \
   --stage-dir "$STAGE_DIR" --state-dir "$STATE_DIR" \
   --retain-seconds 3 --reaper-interval 1 --min-free-bytes 1048576 \
+  --device-desc "Owner: Tester | Device: MockBoard | RAM: 32G | OS: OpenHarmony-mock" \
   --log-file "$STATE_DIR/relay.log"
 
 for _ in $(seq 1 30); do
@@ -94,7 +95,7 @@ for _ in $(seq 1 30); do
 done
 
 cp "$STATE_DIR/token" "$RELAY_DIR/tokens/${PORT}.token"
-printf '# host_alias\towner\thdc_port\trelay_port\tnotes\ntesthost\ttester\t18790\t%s\tMock test host\n' "$PORT" \
+printf '# host_alias\towner\thdc_port\trelay_port\tdevice_desc\ntesthost\ttester\t18790\t%s\tOwner: Tester | Device: MockBoard | RAM: 32G | OS: OpenHarmony-mock\n' "$PORT" \
   > "$RELAY_DIR/hosts.d/testhost.tsv"
 
 echo "=== 1. Security controls (401, 403 Origin, 400 path traversal, 400 forbidden hdc) ==="
@@ -116,8 +117,15 @@ assert req("POST", "/hdc", {"Authorization": f"Bearer {tok}", "Content-Type": "a
 print("PASS: security controls")
 PY
 
-echo "=== 2. Multi-host port enforcement (no silent default host, hosts table, wrapper guards) ==="
-HDC_RELAY_DIR="$RELAY_DIR" "$RELAY_DIR/board-relay" hosts
+echo "=== 2. Multi-host port enforcement & live device description display ==="
+hosts_out="$(HDC_RELAY_DIR="$RELAY_DIR" "$RELAY_DIR/board-relay" hosts)"
+echo "$hosts_out"
+echo "$hosts_out" | grep -q "Owner: Tester | Device: MockBoard"
+HDC_RELAY_DIR="$RELAY_DIR" "$RELAY_DIR/board-relay" -p "$PORT" status | grep -q "Owner: Tester | Device: MockBoard"
+HDC_RELAY_DIR="$RELAY_DIR" "$RELAY_DIR/board-relay" -p "$PORT" targets | grep -q "Owner: Tester | Device: MockBoard"
+# Live update via <state-dir>/device.desc without restarting daemon
+echo "Owner: Tester | Device: MockBoard-v2 | RAM: 64G | OS: OpenHarmony-mock2" > "$STATE_DIR/device.desc"
+HDC_RELAY_DIR="$RELAY_DIR" "$RELAY_DIR/board-relay" -p "$PORT" targets | grep -q "MockBoard-v2"
 set +e
 env -u HDC_RELAY_PORT HDC_RELAY_DIR="$RELAY_DIR" "$RELAY_DIR/board-relay" status >/dev/null 2>&1; rc_br=$?
 env -u OHOS_HDC_SERVER_PORT HDC_RELAY_DIR="$RELAY_DIR" "$RELAY_DIR/hdc" list targets -v >/dev/null 2>&1; rc_hdc=$?

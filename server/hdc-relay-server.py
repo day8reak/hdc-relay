@@ -228,6 +228,7 @@ class RelayState:
         hdc_server: str = "",
         retain_seconds: int = DEFAULT_RETAIN_SECONDS,
         min_free_bytes: int = DEFAULT_MIN_FREE_BYTES,
+        device_desc_default: str = "",
     ) -> None:
         self.stage_root = stage_root
         self.state_dir = state_dir
@@ -236,6 +237,7 @@ class RelayState:
         self.hdc_server = hdc_server
         self.retain_seconds = retain_seconds
         self.min_free_bytes = min_free_bytes
+        self.device_desc_default = device_desc_default.strip()
 
         self.stage_root.mkdir(parents=True, exist_ok=True)
         self.meta_lock = threading.RLock()
@@ -243,6 +245,21 @@ class RelayState:
         self.board_lock = BoardLock(state_dir / "board.lock")
         self.stop_event = threading.Event()
         self.started_at = now_ts()
+
+    def get_device_desc(self) -> str:
+        desc_file = self.state_dir / "device.desc"
+        if desc_file.is_file():
+            try:
+                lines = [
+                    ln.strip()
+                    for ln in desc_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                    if ln.strip() and not ln.strip().startswith("#")
+                ]
+                if lines:
+                    return " | ".join(lines)
+            except OSError:
+                pass
+        return self.device_desc_default
 
     def job_dir(self, job_id: str) -> Path:
         jid = validate_job_id(job_id)
@@ -603,6 +620,7 @@ class RelayHandler(http.server.BaseHTTPRequestHandler):
                     200,
                     {
                         "ok": True,
+                        "device_desc": st.get_device_desc(),
                         "stage_root": str(st.stage_root),
                         "retain_on_fail_seconds": st.retain_seconds,
                         "min_free_bytes": st.min_free_bytes,
@@ -618,7 +636,15 @@ class RelayHandler(http.server.BaseHTTPRequestHandler):
 
             if path == "/targets":
                 targets, raw = st.parse_targets()
-                self._send_json(200, {"ok": True, "targets": targets, "raw": raw})
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "device_desc": st.get_device_desc(),
+                        "targets": targets,
+                        "raw": raw,
+                    },
+                )
                 return
 
             m = re.match(r"^/jobs/([^/]+)/status$", path)
@@ -1336,6 +1362,11 @@ def main() -> int:
         type=int,
         default=int(os.environ.get("HDC_RELAY_REAPER_INTERVAL", DEFAULT_REAPER_INTERVAL)),
     )
+    parser.add_argument(
+        "--device-desc",
+        default=os.environ.get("HDC_RELAY_DEVICE_DESC", ""),
+        help="Default sharer-maintained device description (overridden live by <state-dir>/device.desc)",
+    )
     parser.add_argument("--daemon", action="store_true", help="Detach into a background daemon (setsid double-fork)")
     parser.add_argument("--log-file", default="", help="Log file path (used in --daemon mode or when specified)")
     args = parser.parse_args()
@@ -1389,6 +1420,7 @@ def main() -> int:
         hdc_server=args.hdc_server,
         retain_seconds=args.retain_seconds,
         min_free_bytes=args.min_free_bytes,
+        device_desc_default=args.device_desc,
     )
 
     state.reap_expired()

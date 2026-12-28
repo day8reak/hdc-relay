@@ -200,14 +200,15 @@ board-relay shell "rm -rf $BOARD_DIR"
 - **一键完整接入（推荐，同时支持大文件中转与小文件直连）**：在自己连着 USB 开发板的电脑上拉取 `hdc-relay` 仓库，执行 `./host/hdc-relay-host.sh init` 选定未占用端口（如 `18730` / `18732`），然后 `./host/hdc-relay-host.sh start` 即可自动完成转发与登记。
 - **仅共享原生 HDC 直连（轻量方式）**：
   1. 在自己电脑建立反向隧道：`ssh -fMN -R 127.0.0.1:18730:127.0.0.1:8710 <你的账号>@<服务器>`；
-  2. 在服务器自助写入登记文件：
+  2. 在服务器自助写入登记文件（第 5 列填写共享者维护的设备描述，如型号、内存、系统版本等）：
      ```bash
      cat > "/var/tmp/hdc-relay/hosts.d/${USER}.tsv" <<'EOF'
-     # host_alias	owner	hdc_port	relay_port	notes
-     myhost	myuser	18730	-	Local USB HDC board
+     # host_alias	owner	hdc_port	relay_port	device_desc
+     myhost	myuser	18730	-	共享者：你的名字 | 设备：DevBoard-X | 内存：32G | 系统：OpenHarmony-x.y.z
      EOF
      chmod 644 "/var/tmp/hdc-relay/hosts.d/${USER}.tsv"
      ```
+     登记后，所有人运行 `board-relay hosts`、`hdc-board hosts` 以及 `board-relay -p <port> status/targets` 时都会看到该设备描述。
 
 ---
 

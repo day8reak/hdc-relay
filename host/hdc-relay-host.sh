@@ -46,6 +46,11 @@ Subcommands:
       Re-sync board-relay, hdc wrapper, per-port token, host registration, and
       server README to the remote build server.
 
+  set-desc "<device description>"
+      Update this host's sharer-maintained device description (saved in
+      <RELAY_STATE_DIR>/device.desc, reflected live in status/targets, and
+      synced immediately to the build server if the tunnel is active).
+
   hosts
       Display all registered hosts on the build server and their ONLINE status.
 
@@ -92,6 +97,7 @@ load_config() {
   RELAY_HOST_ALIAS="${RELAY_HOST_ALIAS:-$(hostname -s 2>/dev/null || echo host1)}"
   RELAY_HOST_OWNER="${RELAY_HOST_OWNER:-$(whoami)}"
   RELAY_HOST_NOTES="${RELAY_HOST_NOTES:-USB HDC workstation}"
+  RELAY_DEVICE_DESC="${RELAY_DEVICE_DESC:-$RELAY_HOST_NOTES}"
   RELAY_LOCAL_HDC_PORT="${RELAY_LOCAL_HDC_PORT:-8710}"
   RELAY_HDC_PORT="${RELAY_HDC_PORT:-18710}"
   RELAY_PORT="${RELAY_PORT:-18722}"
@@ -127,9 +133,24 @@ relay_is_running() {
   tr '\0' ' ' < "/proc/${pid}/cmdline" | grep -q "hdc-relay-server.py"
 }
 
+read_device_desc() {
+  local desc_file="${RELAY_STATE_DIR}/device.desc"
+  if [ -r "$desc_file" ]; then
+    local val
+    val="$(grep -v '^[[:space:]]*#' "$desc_file" | sed '/^[[:space:]]*$/d' | paste -sd ' | ' -)"
+    if [ -n "$val" ]; then
+      printf '%s' "$val"
+      return 0
+    fi
+  fi
+  printf '%s' "${RELAY_DEVICE_DESC:-$RELAY_HOST_NOTES}"
+}
+
 ensure_relay_daemon() {
   mkdir -p "$RELAY_STAGE_DIR" "$RELAY_STATE_DIR"
   chmod 700 "$RELAY_STATE_DIR"
+  local device_desc
+  device_desc="$(read_device_desc)"
   if ! relay_is_running; then
     [ -f "$RELAY_SERVER_PY" ] || die "Relay server script not found: $RELAY_SERVER_PY"
     python3 "$RELAY_SERVER_PY" \
@@ -141,6 +162,7 @@ ensure_relay_daemon() {
       --hdc-server "127.0.0.1:${RELAY_LOCAL_HDC_PORT}" \
       --retain-seconds "$RELAY_RETAIN_SECONDS" \
       --min-free-bytes "$RELAY_MIN_FREE_BYTES" \
+      --device-desc "$device_desc" \
       --log-file "${RELAY_STATE_DIR}/relay.log"
     local i
     for i in $(seq 1 30); do
@@ -244,10 +266,14 @@ sync_remote() {
     mv -f '${RELAY_REMOTE_DIR}/tokens/${RELAY_PORT}.token.tmp' '${RELAY_REMOTE_DIR}/tokens/${RELAY_PORT}.token'
   " < "$token_file"
 
-  # Register THIS host's fixed port pair in sticky hosts.d/
+  # Register THIS host's fixed port pair and sharer-maintained device description in sticky hosts.d/
   local safe_alias="${RELAY_HOST_ALIAS//[^A-Za-z0-9._-]/_}"
-  printf '# host_alias\towner\thdc_port\trelay_port\tnotes\n%s\t%s\t%s\t%s\t%s\n' \
-    "$safe_alias" "$RELAY_HOST_OWNER" "$RELAY_HDC_PORT" "$RELAY_PORT" "$RELAY_HOST_NOTES" \
+  local device_desc
+  device_desc="$(read_device_desc)"
+  device_desc="${device_desc//$'\t'/ }"
+  device_desc="${device_desc//$'\n'/ | }"
+  printf '# host_alias\towner\thdc_port\trelay_port\tdevice_desc\n%s\t%s\t%s\t%s\t%s\n' \
+    "$safe_alias" "$RELAY_HOST_OWNER" "$RELAY_HDC_PORT" "$RELAY_PORT" "$device_desc" \
   | ssh_ctl "$RELAY_SSH_HOST" "
       cat > '${RELAY_REMOTE_DIR}/hosts.d/${safe_alias}.tsv.tmp' && \
       chmod 644 '${RELAY_REMOTE_DIR}/hosts.d/${safe_alias}.tsv.tmp' && \
@@ -347,6 +373,19 @@ cmd_sync() {
   echo "Synced host '${RELAY_HOST_ALIAS}' (HDC=${RELAY_HDC_PORT}, relay=${RELAY_PORT}) to ${RELAY_SSH_HOST}:${RELAY_REMOTE_DIR}"
 }
 
+cmd_set_desc() {
+  [ $# -ge 1 ] || die "Usage: hdc-relay-host.sh set-desc \"<device description>\""
+  load_config
+  mkdir -p "$RELAY_STATE_DIR"
+  chmod 700 "$RELAY_STATE_DIR"
+  printf '%s\n' "$*" > "${RELAY_STATE_DIR}/device.desc"
+  echo "Updated device description: ${RELAY_STATE_DIR}/device.desc"
+  if [ -n "${RELAY_SSH_HOST:-}" ] && ssh_ctl -O check "$RELAY_SSH_HOST" >/dev/null 2>&1; then
+    sync_remote
+    echo "Synced updated device description to ${RELAY_SSH_HOST}."
+  fi
+}
+
 cmd_hosts() {
   load_config
   require_ssh_host
@@ -379,6 +418,7 @@ case "$SUBCMD" in
   status)      cmd_status "$@" ;;
   stop)        cmd_stop "$@" ;;
   sync)        cmd_sync "$@" ;;
+  set-desc)    cmd_set_desc "$@" ;;
   hosts)       cmd_hosts "$@" ;;
   clean)       cmd_clean "$@" ;;
   log)         cmd_log "$@" ;;

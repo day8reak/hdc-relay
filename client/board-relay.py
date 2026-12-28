@@ -84,8 +84,8 @@ def print_hosts_table(host: str = DEFAULT_HOST, relay_dir: str = DEFAULT_RELAY_D
     if not entries:
         print(f"No hosts registered in {relay_dir}/hosts.d/", file=out)
         return
-    print(f"{'HOST':<14} {'OWNER':<12} {'HDC_PORT(<=50M)':<18} {'RELAY_PORT(>50M)':<19} NOTES", file=out)
-    print("-" * 86, file=out)
+    print(f"{'HOST':<14} {'OWNER':<12} {'HDC_PORT(<=50M)':<18} {'RELAY_PORT(>50M)':<19}", file=out)
+    print("-" * 68, file=out)
     for e in entries:
         hp = e["hdc_port"]
         rp = e["relay_port"]
@@ -93,7 +93,9 @@ def print_hosts_table(host: str = DEFAULT_HOST, relay_dir: str = DEFAULT_RELAY_D
         rp_st = "ONLINE" if (rp.isdigit() and tcp_port_open(host, int(rp))) else ("OFFLINE" if rp.isdigit() else "-")
         hp_col = f"{hp} ({hp_st})" if hp != "-" else "-"
         rp_col = f"{rp} ({rp_st})" if rp != "-" else "-"
-        print(f"{e['name']:<14} {e['owner']:<12} {hp_col:<18} {rp_col:<19} {e['notes']}", file=out)
+        print(f"{e['name']:<14} {e['owner']:<12} {hp_col:<18} {rp_col:<19}", file=out)
+        desc = (e.get("notes") or "").strip()
+        print(f"  设备描述: {desc if desc else '(未填写)'}", file=out)
 
 
 def resolve_port_or_exit(args: argparse.Namespace) -> int:
@@ -286,6 +288,8 @@ def cmd_status(args: argparse.Namespace, token: str) -> int:
     disk = data["disk"]
     retain_s = int(data["retain_on_fail_seconds"])
     print(f"Relay: OK (http://{args.host}:{args.port}, uptime={data['uptime_seconds']}s)")
+    if data.get("device_desc"):
+        print(f"设备描述: {data['device_desc']}")
     print(
         f"Stage: {data['stage_root']} | free={fmt_bytes(disk['free_bytes'])} / "
         f"total={fmt_bytes(disk['total_bytes'])} | fail_retain={retain_s}s"
@@ -321,6 +325,8 @@ def cmd_targets(args: argparse.Namespace, token: str) -> int:
     if status != 200:
         print(f"ERROR: HTTP {status}: {data}", file=sys.stderr)
         return 1
+    if data.get("device_desc"):
+        print(f"设备描述: {data['device_desc']}")
     print(data.get("raw") or "[Empty]")
     return 0
 
