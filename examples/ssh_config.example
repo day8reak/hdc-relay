@@ -1,0 +1,22 @@
+# Example ~/.ssh/config entry on the host workstation.
+# Replace <SERVER_IP_OR_HOST>, <SERVER_USER>, and key path with your own values.
+#
+# Note: `host/hdc-relay-host.sh start` also configures ControlMaster and both
+# RemoteForward ports automatically on its own control socket, so adding
+# RemoteForward here is optional unless you also want plain `ssh build-server`
+# to forward the ports.
+
+Host build-server
+    HostName <SERVER_IP_OR_HOST>
+    User <SERVER_USER>
+    IdentityFile ~/.ssh/id_ed25519_build_server
+    IdentitiesOnly yes
+    StrictHostKeyChecking accept-new
+    ServerAliveInterval 30
+    ServerAliveCountMax 3
+    # Optional if you want plain `ssh build-server` to also carry the tunnels:
+    # RemoteForward 127.0.0.1:18730 127.0.0.1:8710
+    # RemoteForward 127.0.0.1:18732 127.0.0.1:18732
+    # ControlMaster auto
+    # ControlPath ~/.ssh/cm-%C
+    # ControlPersist 4h
